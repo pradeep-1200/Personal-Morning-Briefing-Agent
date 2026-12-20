@@ -1,0 +1,379 @@
+{
+  "name": "Personal Morning Briefing Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "8e952ff6-cb96-4d31-ba57-8a7f2a04db96",
+      "name": "Every day at 7:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "readStatus": "unread",
+          "receivedAfter": "={{ $now.minus({ days: 1 }).toISO() }}"
+        }
+      },
+      "id": "104e5d74-2138-4570-8f76-8124fe7b497b",
+      "name": "Gmail - Unread Emails",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        256,
+        0
+      ],
+      "webhookId": "de490933-2d9d-4dc8-97f4-db65f374efe7",
+      "alwaysOutputData": true,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "4dvwSXlda9GjxVyF",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "pradeepofficial129@gmail.com",
+          "mode": "list",
+          "cachedResultName": "pradeepofficial129@gmail.com"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.setZone('Asia/Kolkata').startOf('day') }}",
+        "timeMax": "={{ $now.setZone('Asia/Kolkata').startOf('day').plus({ months: 1 }) }}",
+        "options": {}
+      },
+      "id": "5f00c873-c345-4799-b24b-476b5e6ffe27",
+      "name": "Google Calendar - Today's Events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        256,
+        208
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "S7n25qF5vxIRb1cX",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://hnrss.org/frontpage",
+        "options": {}
+      },
+      "id": "f1116d9a-87d9-4dbd-96f1-c477272650f6",
+      "name": "Tech News - Hacker News RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        256,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 4
+      },
+      "id": "aeb8f09d-797d-4c56-bb5b-98e5f1e146ec",
+      "name": "Combine Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        560,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const TZ = 'Asia/Kolkata';\nconst items = $input.all().map(i => i.json);\n\nconst clean = (s = '') => String(s)\n  .replace(/[\\u034F\\u200B-\\u200F\\u2060\\uFEFF\\u00AD]/g, '')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nconst todayISO = new Date().toLocaleDateString('en-CA', { timeZone: TZ });\nconst addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);\nconst prettyDay = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });\nconst prettyTime = d => new Date(d).toLocaleTimeString('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });\nconst dayOf = d => new Date(d).toLocaleDateString('en-CA', { timeZone: TZ });\n\n// Sheets gives M/D/YYYY (e.g. 12/11/2026)\nconst toISO = v => {\n  if (!v) return null;\n  const s = String(v).trim();\n  let m = s.match(/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/);\n  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;\n  m = s.match(/^\\d{4}-\\d{2}-\\d{2}/);\n  return m ? m[0] : null;\n};\n\nconst emails = [], events = [], news = [], tasks = [];\n\nfor (const it of items) {\n  const subject = it.Subject || it.subject;\n  const from = it.From || it.from;\n\n  if (subject && from) {\n    emails.push({\n      subject: clean(subject),\n      from: clean(String(from).replace(/<[^>]*>/g, '').replace(/\"/g, '')),\n      snippet: clean(it.snippet || '').slice(0, 200)\n    });\n  } else if (it.summary && it.start) {\n    const allDay = !!it.start.date;\n    const startDay = allDay ? it.start.date : dayOf(it.start.dateTime);\n    const endDay = allDay ? addDays(it.end.date, -1) : dayOf(it.end?.dateTime || it.start.dateTime);\n    events.push({\n      title: clean(it.summary), allDay, startDay, endDay,\n      time: allDay ? 'All day'\n        : prettyTime(it.start.dateTime) + (it.end?.dateTime ? ' – ' + prettyTime(it.end.dateTime) : '')\n    });\n  } else if (it.Task) {\n    const dueISO = toISO(it['Due Date']);\n    tasks.push({\n      task: clean(it.Task),\n      dueISO,\n      priority: it.Priority || 'Not set',\n      status: it.Status || 'Not set',\n      notes: clean(it.Notes || ''),\n      overdue: !!dueISO && dueISO < todayISO,\n      dueToday: dueISO === todayISO\n    });\n  } else if (it.title && it.link) {\n    const snip = it.contentSnippet || '';\n    news.push({\n      title: clean(it.title),\n      url: it.link,\n      points: Number((snip.match(/Points:\\s*(\\d+)/) || [])[1] || 0),\n      comments: Number((snip.match(/# Comments:\\s*(\\d+)/) || [])[1] || 0)\n    });\n  }\n}\n\n// ---------- Deterministic sections (no AI) ----------\nconst covers = e => e.startDay <= todayISO && todayISO <= e.endDay;\nconst todayEv = events.filter(covers);\nconst upcoming = events.filter(e => e.startDay > todayISO).sort((a, b) => a.startDay.localeCompare(b.startDay));\n\nconst scheduleText =\n  `📅 TODAY (${prettyDay(todayISO)})\\n` +\n  (todayEv.length ? todayEv.map(e => `• ${e.title} — ${e.time}`).join('\\n') : '• Nothing scheduled') +\n  `\\n\\n🗓 COMING UP (next 30 days)\\n` +\n  (upcoming.length ? upcoming.map(e => `• ${prettyDay(e.startDay)} — ${e.title}`).join('\\n') : '• Nothing upcoming');\n\nconst topNews = [...news].sort((a, b) => b.points - a.points).slice(0, 7);\nconst newsText =\n  `💻 TECH (top ${topNews.length} of ${news.length} by HN points)\\n` +\n  topNews.map((n, i) => `${i + 1}. ${n.title} (${n.points} pts, ${n.comments} comments)\\n${n.url}`).join('\\n');\n\nconst rank = { high: 0, medium: 1, low: 2 };\nconst sorted = [...tasks].sort((a, b) =>\n  (rank[String(a.priority).toLowerCase()] ?? 3) - (rank[String(b.priority).toLowerCase()] ?? 3) ||\n  (a.dueISO || '9999').localeCompare(b.dueISO || '9999'));\n\nconst taskLine = t =>\n  `• ${t.task} — ${t.priority} | ${t.status}` +\n  (t.dueISO ? ` | due ${prettyDay(t.dueISO)}` : '') +\n  (t.overdue ? ' ⚠️ OVERDUE' : '') + (t.dueToday ? ' ⏰ TODAY' : '');\n\nconst tasksText = `✅ TASKS (${tasks.length} pending)\\n` + sorted.map(taskLine).join('\\n');\n\nconst overdue = tasks.filter(t => t.overdue);\nconst blocked = tasks.filter(t => String(t.status).toLowerCase() === 'blocked');\nconst dueToday = tasks.filter(t => t.dueToday);\nconst remindersText =\n  `🔔 REMINDERS\\n` +\n  (overdue.length ? `Overdue: ${overdue.map(t => t.task).join('; ')}\\n` : '') +\n  (blocked.length ? `Blocked: ${blocked.map(t => `${t.task}${t.notes ? ' (' + t.notes + ')' : ''}`).join('; ')}\\n` : '') +\n  (dueToday.length ? `Due today: ${dueToday.map(t => t.task).join('; ')}\\n` : '') +\n  (!overdue.length && !blocked.length && !dueToday.length ? 'Nothing urgent.' : '');\n\nconst header = `☀️ Good morning, Pradeep!\\n${prettyDay(todayISO)} • ${emails.length} emails · ${events.length} events · ${news.length} news · ${tasks.length} tasks processed`;\n\n// ---------- Small prompt: emails only ----------\nconst emailPrompt =\n`Below are ${emails.length} unread emails. For EACH email write exactly one line in this format:\n<number>. <sender name> — <what it is, max 12 words> [Opportunity | Action needed | Newsletter | Promo]\nUse only the text provided. No intro, no outro, no extra lines.\n\n` + emails.map((e, i) => `${i + 1}. From: ${e.from} | Subject: ${e.subject} | Preview: ${e.snippet}`).join('\\n');\n\nconst emailFallback = emails.map((e, i) => `${i + 1}. ${e.from} — ${e.subject}`).join('\\n');\n\nreturn [{ json: {\n  totals: { emails: emails.length, events: events.length, news: news.length, tasks: tasks.length },\n  header, scheduleText, newsText, tasksText, remindersText,\n  emailPrompt, emailFallback\n}}];"
+      },
+      "id": "ca1a5b51-0234-4c6d-9fe3-359bd187e521",
+      "name": "Prepare Briefing Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"qwen3.5:2b\",\n  stream: false,\n  think: false,\n  keep_alive: 0,\n  prompt: $json.emailPrompt,\n  options: { num_ctx: 4096, num_predict: 500, temperature: 0.2 }\n}) }}",
+        "options": {}
+      },
+      "id": "0fbf07dd-2326-4ccf-a674-c1b051fbf57a",
+      "name": "Summarize with Local Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1088,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "9146093543",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "dbdc9cbf-c41b-49e4-a089-c1a9b3886c15",
+      "name": "Send Morning Briefing to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1520,
+        208
+      ],
+      "webhookId": "088267f9-07bf-4740-863a-8c1a21ef59cd",
+      "credentials": {
+        "telegramApi": {
+          "id": "pSv6un80St4iGdcB",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "17zGjPzm8mI8IJH2KmGZ-8oXttCKnNnxMBDLLrbDujBo",
+          "mode": "list",
+          "cachedResultName": "Morning Briefing Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/17zGjPzm8mI8IJH2KmGZ-8oXttCKnNnxMBDLLrbDujBo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Morning Briefing Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/17zGjPzm8mI8IJH2KmGZ-8oXttCKnNnxMBDLLrbDujBo/edit#gid=0"
+        },
+        "filtersUI": {
+          "values": []
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRange",
+              "headerRow": 7,
+              "firstDataRow": 8
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        256,
+        640
+      ],
+      "id": "b275afb4-f5c3-4918-a642-682cdcc9045e",
+      "name": "Get row(s) in sheet",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "rmHSYarZ0sBoyEyS",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all();\n\nreturn rows.filter(item => {\n  const status = String(item.json.Status ?? '')\n    .trim()\n    .toLowerCase();\n\n  // Exclude completed tasks\n  return status !== 'done' && status !== '';\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        640
+      ],
+      "id": "310cdde8-ef86-4970-b9b8-d919dea09972",
+      "name": "Code in JavaScript",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Prepare Briefing Context').first().json;\nconst llm = String($input.first().json.response || '')\n  .replace(/<think>[\\s\\S]*?<\\/think>/g, '')\n  .trim();\n\nconst emailBlock = ctx.totals.emails === 0\n  ? 'No unread emails.'\n  : (llm || ctx.emailFallback);   // falls back to plain subject list if the model returns nothing\n\nlet text = [\n  ctx.header, '',\n  `📧 EMAIL HIGHLIGHTS (${ctx.totals.emails} unread)`, emailBlock, '',\n  ctx.scheduleText, '',\n  ctx.newsText, '',\n  ctx.tasksText, '',\n  ctx.remindersText\n].join('\\n');\ntext = text.replace(/\\[/g, '(').replace(/\\]/g, ')');\nif (text.length > 4000) text = text.slice(0, 3990) + '\\n…(trimmed)';  // Telegram limit is 4096\n\nreturn [{ json: { text } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1296,
+        208
+      ],
+      "id": "e3fd3944-79ad-410e-88fc-5ed1870bdc90",
+      "name": "Build Telegram Message"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every day at 7:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Unread Emails",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Calendar - Today's Events",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Tech News - Hacker News RSS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Unread Emails": {
+      "main": [
+        [
+          {
+            "node": "Combine Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Calendar - Today's Events": {
+      "main": [
+        [
+          {
+            "node": "Combine Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Tech News - Hacker News RSS": {
+      "main": [
+        [
+          {
+            "node": "Combine Sources",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Combine Sources": {
+      "main": [
+        [
+          {
+            "node": "Prepare Briefing Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Briefing Context": {
+      "main": [
+        [
+          {
+            "node": "Summarize with Local Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize with Local Ollama": {
+      "main": [
+        [
+          {
+            "node": "Build Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Combine Sources",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Build Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "Send Morning Briefing to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "a72ca52c-3630-4b9c-b53a-5c78afd75d77",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "728705503c9b8cec10566afd230ed1cab6061efad1f669a1b2352fc263aaaf40"
+  },
+  "nodeGroups": [],
+  "id": "W2lqQ5arbBux71wk",
+  "tags": []
+}
